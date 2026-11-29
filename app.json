@@ -1,22 +1,19 @@
-
 {
-  "name": "ARYAN-MD",
-  "description": "ARYAN-MD WhatsApp Bot - Multi Device",
+  "name": "ARYAN-X Session",
+  "description": "ARYAN MD WhatsApp Session Generator - Pairing & QR Service for ARYAN-MD",
+  "logo": "https://files.catbox.moe/bdwqa7.jpg",
   "repository": "https://github.com/aryankingkilalu/ARYAN-MD",
-  "keywords": [
-    "ARYAN-MD",
-    "WhatsApp",
-    "Baileys",
-    "Multi-Device",
-    "Aryan Tech"
-  ],
+  "keywords": ["whatsapp", "session", "pairing", "qr", "aryan-md", "aryan-x"],
   "success_url": "/",
   "buildpacks": [
-    {
-      "url": "heroku/nodejs"
-    }
+    { "url": "https://github.com/heroku/heroku-buildpack-nodejs#latest" }
   ],
   "env": {
+    "PORT": {
+      "description": "Port for web app",
+      "value": "5000",
+      "required": false
+    },
     "NODE_ENV": {
       "description": "Node environment",
       "value": "production",
