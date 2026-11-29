@@ -1,6 +1,6 @@
 {
   "name": "ARYAN-X Session",
-  "description": "ARYAN MD WhatsApp Session Generator — Pairing Code & QR Session Service for ARYAN-MD",
+  "description": "ARYAN MD WhatsApp Session Generator - Pairing Code & QR Session Service for ARYAN-MD",
   "logo": "https://files.catbox.moe/bdwqa7.jpg",
   "repository": "https://github.com/aryankingkilalu/pair-x",
   "keywords": [
@@ -16,7 +16,7 @@
   "success_url": "/",
   "buildpacks": [
     {
-      "url": "https://github.com/heroku/heroku-buildpack-nodejs#latest"
+      "url": "heroku/nodejs"
     }
   ],
   "env": {
