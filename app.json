@@ -2,18 +2,15 @@
   "name": "ARYAN-X Session",
   "description": "ARYAN MD WhatsApp Session Generator - Pairing & QR Service for ARYAN-MD",
   "logo": "https://files.catbox.moe/bdwqa7.jpg",
-  "repository": "https://github.com/aryankingkilalu/ARYAN-MD",
+  "repository": "https://github.com/aryankingkilalu/pair-x",
   "keywords": ["whatsapp", "session", "pairing", "qr", "aryan-md", "aryan-x"],
   "success_url": "/",
   "buildpacks": [
-    { "url": "https://github.com/heroku/heroku-buildpack-nodejs#latest" }
+    {
+      "url": "heroku/nodejs"
+    }
   ],
   "env": {
-    "PORT": {
-      "description": "Port for web app",
-      "value": "5000",
-      "required": false
-    },
     "NODE_ENV": {
       "description": "Node environment",
       "value": "production",
