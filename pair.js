@@ -1,116 +1,172 @@
+'use strict';
 
 const { makeid } = require('./id');
 const express = require('express');
 const fs = require('fs');
-let router = express.Router();
+const path = require('path');
+const router = express.Router();
 const pino = require('pino');
+const {
+    default: makeWASocket,
+    useMultiFileAuthState,
+    delay,
+    makeCacheableSignalKeyStore,
+    Browsers,
+    DisconnectReason
+} = require('@whiskeysockets/baileys');
 
-function removeFile(FilePath) {
-    if (!fs.existsSync(FilePath)) return false;
-    fs.rmSync(FilePath, { recursive: true, force: true });
+let cloneConfig = {};
+try {
+    cloneConfig = require('./clone');
+} catch (_err) {
+    cloneConfig = {};
+}
+
+const brandName = (cloneConfig.brand && cloneConfig.brand.name) || 'ARYAN MD';
+const botName = (cloneConfig.brand && cloneConfig.brand.botName) || 'ARYAN MD Bot';
+const ownerName = (cloneConfig.brand && cloneConfig.brand.owner) || 'Aryan';
+const developerName = (cloneConfig.brand && cloneConfig.brand.developer) || 'Aryan';
+const sessionPrefix =
+    cloneConfig.session && typeof cloneConfig.session.prefix === 'string'
+        ? cloneConfig.session.prefix
+        : 'Aryan-X:~';
+
+function formatText(template, extra = {}) {
+    const replacements = {
+        '{name}': brandName,
+        '{botName}': botName,
+        '{owner}': ownerName,
+        '{developer}': developerName,
+        '{year}': String(new Date().getFullYear()),
+        ...extra,
+    };
+
+    return Object.entries(replacements).reduce(
+        (acc, [key, value]) => acc.split(key).join(value),
+        template
+    );
+}
+
+function removeFile(filePath) {
+    if (!fs.existsSync(filePath)) return false;
+    fs.rmSync(filePath, { recursive: true, force: true });
+    return true;
 }
 
 router.get('/', async (req, res) => {
     const id = makeid();
     let num = req.query.number;
 
-    async function ARYAN_PAIR_CODE() {
+    if (!num || typeof num !== 'string') {
+        return res.status(400).send({ error: 'Please provide a valid WhatsApp number (?number=2557XXXXXXXX)' });
+    }
+
+    num = num.replace(/[^0-9]/g, '');
+    if (num.length < 7) {
+        return res.status(400).send({ error: 'Invalid phone number format. Include country code without +.' });
+    }
+
+    const tempDir = path.join(__dirname, 'temp', id);
+    let pairingSent = false;
+
+    async function startAryanPair() {
+        const { state, saveCreds } = await useMultiFileAuthState(tempDir);
+
         try {
-            const {
-                default: Aryan,
-                useMultiFileAuthState,
-                delay,
-                makeCacheableSignalKeyStore,
-                Browsers
-            } = await import('@whiskeysockets/baileys');
-
-            const { state, saveCreds } =
-                await useMultiFileAuthState('./temp/' + id);
-
-            let AryanSocket = Aryan({
+            const sock = makeWASocket({
                 auth: {
                     creds: state.creds,
                     keys: makeCacheableSignalKeyStore(
                         state.keys,
-                        pino({ level: 'fatal' }).child({ level: 'fatal' })
+                        pino({ level: 'silent' })
                     ),
                 },
                 printQRInTerminal: false,
-                logger: pino({ level: 'fatal' }).child({ level: 'fatal' }),
-                browser: Browsers.macOS('Chrome')
+                logger: pino({ level: 'silent' }),
+                browser: Browsers.ubuntu('Chrome'),
             });
 
-            if (!AryanSocket.authState.creds.registered) {
+            if (!sock.authState.creds.registered) {
                 await delay(1500);
-                num = num.replace(/[^0-9]/g, '');
-                const code = await AryanSocket.requestPairingCode(num);
+                const customPairingCode = 'ARYANXMD';
+                const code = await sock.requestPairingCode(num, customPairingCode);
 
-                if (!res.headersSent) {
+                if (!res.headersSent && !pairingSent) {
+                    pairingSent = true;
                     await res.send({ code });
                 }
             }
 
-            AryanSocket.ev.on('creds.update', saveCreds);
+            sock.ev.on('creds.update', saveCreds);
 
-            AryanSocket.ev.on('connection.update', async (s) => {
-                const { connection, lastDisconnect } = s;
+            sock.ev.on('connection.update', async (update) => {
+                const { connection, lastDisconnect } = update;
 
                 if (connection === 'open') {
-                    await delay(6000);
+                    try {
+                        await delay(4000);
+                        const credsPath = path.join(tempDir, 'creds.json');
+                        if (!fs.existsSync(credsPath)) {
+                            throw new Error('creds.json not found');
+                        }
 
-                    let data = fs.readFileSync(
-                        __dirname + `/temp/${id}/creds.json`
-                    );
+                        const credsData = fs.readFileSync(credsPath);
+                        const b64data = Buffer.from(credsData).toString('base64');
+                        const finalSessionId = `${sessionPrefix}${b64data}`;
 
-                    await delay(8000);
-                    let b64data = Buffer.from(data).toString('base64');
+                        const sessionMsg = await sock.sendMessage(sock.user.id, {
+                            text: finalSessionId,
+                        });
 
-                    let session = await AryanSocket.sendMessage(
-                        AryanSocket.user.id,
-                        { text: 'Aryan-X:-' + b64data }
-                    );
+                        const rawInfoMessage =
+                            cloneConfig.session && typeof cloneConfig.session.message === 'string' && cloneConfig.session.message.trim()
+                                ? cloneConfig.session.message
+                                : `*Session ID Generated*\n\n🟢 Paired successfully for *${brandName}*\n✅ Session active (Type: Base64)\n\n> Powered by {name}`;
 
-                    let ARYAN_SESSION_TEXT =
-                        `✅ Session paired successfully\n⚙️ Type: Base64\nStatus: 🟢 Online`;
+                        const infoText = formatText(rawInfoMessage);
 
-                    await AryanSocket.newsletterFollow(
-                        "120363400224487887@newsletter"
-                    );
+                        await sock.sendMessage(
+                            sock.user.id,
+                            { text: infoText },
+                            { quoted: sessionMsg }
+                        );
 
-                    await AryanSocket.sendMessage(
-                        AryanSocket.user.id,
-                        { text: ARYAN_SESSION_TEXT },
-                        { quoted: session }
-                    );
+                        await delay(500);
+                    } finally {
+                        try {
+                            sock.ws.close();
+                        } catch (_closeErr) {
+                            // Ignore socket close error after delivery
+                        }
+                        removeFile(tempDir);
+                    }
+                } else if (connection === 'close') {
+                    const statusCode =
+                        lastDisconnect &&
+                        lastDisconnect.error &&
+                        lastDisconnect.error.output
+                            ? lastDisconnect.error.output.statusCode
+                            : null;
 
-                    await delay(100);
-                    await AryanSocket.ws.close();
-                    return await removeFile('./temp/' + id);
-
-                } else if (
-                    connection === 'close' &&
-                    lastDisconnect &&
-                    lastDisconnect.error &&
-                    lastDisconnect.error.output.statusCode != 401
-                ) {
-                    await delay(10000);
-                    ARYAN_PAIR_CODE();
+                    if (statusCode !== DisconnectReason.loggedOut && statusCode !== 401 && !pairingSent) {
+                        await delay(5000);
+                        await startAryanPair();
+                    } else if (statusCode === DisconnectReason.loggedOut || statusCode === 401) {
+                        removeFile(tempDir);
+                    }
                 }
             });
-
         } catch (err) {
-            console.error('Aryan pairing-code generation failed:', err);
-            await removeFile('./temp/' + id);
-
+            console.error('ARYAN pairing error:', err.message);
+            removeFile(tempDir);
             if (!res.headersSent) {
-                res.status(503).json({
-                    code: 'Service Currently Unavailable'
-                });
+                await res.status(503).send({ code: 'Service Currently Unavailable' });
             }
         }
     }
 
-    return await ARYAN_PAIR_CODE();
+    return startAryanPair();
 });
 
 module.exports = router;
+               
