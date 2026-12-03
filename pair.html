@@ -366,7 +366,6 @@
   <!-- Toast container -->
   <div id="toast-container"></div>
 
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/axios/1.0.0-alpha.1/axios.min.js"></script>
   <script>
     // MATRIX RAIN EFFECT
     const canvas = document.getElementById('matrix');
@@ -444,8 +443,8 @@
         pairResult.innerHTML = '<p style="color:#ff0040">Please enter your WhatsApp number</p>';
         return;
       }
-      if (raw.length < 9) {
-        pairResult.innerHTML = '<p style="color:#ff5555">Number too short — please try again</p>';
+      if (raw.length < 7 || raw.length > 15) {
+        pairResult.innerHTML = '<p style="color:#ff5555">Enter a number with country code (7–15 digits).</p>';
         return;
       }
 
@@ -459,8 +458,15 @@
 
       showToast('📡', 'Requesting Code', 'Connecting to WhatsApp…', '#00ff41');
 
+      const controller = new AbortController();
+      const requestTimeout = setTimeout(() => controller.abort(), 35000);
       try {
-        const { data } = await axios(`/code?number=${raw}`);
+        const response = await fetch(`/code?number=${encodeURIComponent(raw)}`, {
+          headers: { Accept: 'application/json' },
+          signal: controller.signal
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Could not get a pairing code.');
         const code = data.code || 'Unavailable';
 
         pairResult.innerHTML = `
@@ -472,8 +478,10 @@
         showToast('🔗', 'Code Ready', 'Enter it in WhatsApp → Linked Devices', '#00ff41');
       } catch (err) {
         pairResult.innerHTML = '<p style="color:#ff0040"><i class="fas fa-triangle-exclamation"></i> Failed to get pairing code — please retry</p>';
+        showToast('❌', 'Request Failed', err.name === 'AbortError' ? 'Request timed out' : (err.message || 'Could not reach the server'), '#ff0040');
+      } finally {
+        clearTimeout(requestTimeout);
         submitBtn.disabled = false;
-        showToast('❌', 'Request Failed', 'Could not reach the server', '#ff0040');
       }
     });
 

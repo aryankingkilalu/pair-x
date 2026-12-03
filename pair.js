@@ -10,6 +10,7 @@ const router = express.Router();
 const SESSION_PREFIX = 'Aryan-X:~';
 const logger = pino({ level: 'silent' });
 const WA_WEB_VERSION = [2, 3000, 1056653580];
+const PAIRING_TIMEOUT_MS = 30000;
 
 function removeTempDirectory(directory) {
   fs.rmSync(directory, { recursive: true, force: true });
@@ -27,8 +28,43 @@ router.get('/', async (req, res) => {
   }
 
   const tempDir = path.join(__dirname, 'temp', makeid());
-  let pairingCodeSent = false;
+  let socket;
+  let pairingCodeRequested = false;
   let sessionDelivered = false;
+  let failed = false;
+
+  function stopSocket() {
+    try { socket?.ws?.close(); } catch {}
+  }
+
+  function fail(error, status = 503) {
+    if (failed || sessionDelivered) return;
+    failed = true;
+    clearTimeout(pairingTimer);
+    console.error('Pairing failed:', error.message);
+    stopSocket();
+    removeTempDirectory(tempDir);
+    if (!res.headersSent && !res.destroyed) {
+      res.status(status).json({
+        error: status === 504
+          ? 'Timed out waiting for WhatsApp. Please try again.'
+          : 'Could not start WhatsApp pairing. Please try again.'
+      });
+    }
+  }
+
+  const pairingTimer = setTimeout(() => {
+    fail(new Error('Timed out waiting for WhatsApp pairing code'), 504);
+  }, PAIRING_TIMEOUT_MS);
+
+  res.on('close', () => {
+    if (!res.writableEnded && !sessionDelivered) {
+      failed = true;
+      clearTimeout(pairingTimer);
+      stopSocket();
+      removeTempDirectory(tempDir);
+    }
+  });
 
   async function startPairing() {
     try {
@@ -42,7 +78,7 @@ router.get('/', async (req, res) => {
       } = baileys;
       const { state, saveCreds } = await useMultiFileAuthState(tempDir);
 
-      const socket = makeWASocket({
+      socket = makeWASocket({
         version: WA_WEB_VERSION,
         auth: state,
         printQRInTerminal: false,
@@ -51,9 +87,22 @@ router.get('/', async (req, res) => {
       });
 
       socket.ev.on('creds.update', saveCreds);
-      socket.ev.on('connection.update', async ({ connection, lastDisconnect }) => {
-        if (connection === 'open' && !sessionDelivered) {
+      socket.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
+        if (qr && !state.creds.registered && !pairingCodeRequested && !failed) {
+          pairingCodeRequested = true;
+          try {
+            const code = await socket.requestPairingCode(number);
+            if (failed) return;
+            clearTimeout(pairingTimer);
+            if (!res.headersSent && !res.destroyed) res.json({ code });
+          } catch (error) {
+            fail(error);
+          }
+        }
+
+        if (connection === 'open' && !sessionDelivered && !failed) {
           sessionDelivered = true;
+          clearTimeout(pairingTimer);
           try {
             await delay(1500);
             const credsPath = path.join(tempDir, 'creds.json');
@@ -66,37 +115,26 @@ router.get('/', async (req, res) => {
           } catch (error) {
             console.error('Could not deliver the WhatsApp session:', error.message);
           } finally {
-            try { socket.ws.close(); } catch {}
+            stopSocket();
             removeTempDirectory(tempDir);
           }
           return;
         }
 
-        if (connection === 'close' && !sessionDelivered) {
+        if (connection === 'close' && !sessionDelivered && !failed) {
           const statusCode = lastDisconnect?.error?.output?.statusCode;
           const loggedOut = statusCode === DisconnectReason.loggedOut || statusCode === 401;
-
-          if (!loggedOut && !pairingCodeSent) {
-            await delay(3000);
-            await startPairing();
-          } else {
-            removeTempDirectory(tempDir);
+          if (loggedOut || pairingCodeRequested) {
+            fail(new Error(`WhatsApp connection closed (${statusCode ?? 'unknown status'})`));
+            return;
           }
+
+          await delay(3000);
+          if (!failed && !res.destroyed) await startPairing();
         }
       });
-
-      if (!state.creds.registered) {
-        await delay(1500);
-        const code = await socket.requestPairingCode(number);
-        pairingCodeSent = true;
-        if (!res.headersSent) res.json({ code });
-      }
     } catch (error) {
-      console.error('Pairing failed:', error.message);
-      removeTempDirectory(tempDir);
-      if (!res.headersSent) {
-        res.status(503).json({ error: 'Could not start WhatsApp pairing. Please try again.' });
-      }
+      fail(error);
     }
   }
 

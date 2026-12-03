@@ -313,6 +313,8 @@
     const spinner = document.getElementById('spinner');
     const statusDot = document.getElementById('status-dot');
     const statusText = document.getElementById('status-text');
+    let qrTimeout;
+    let currentImage;
 
     function setStatus(state, text) {
       statusText.textContent = text;
@@ -320,26 +322,40 @@
     }
 
     function loadQR() {
+      clearTimeout(qrTimeout);
       qrImg.style.display = 'none';
+      spinner.innerHTML = '<div class="spinner"></div><div class="spinner-label">Connecting…</div>';
       spinner.style.display = 'flex';
       setStatus('loading', 'Generating QR Code…');
 
       const ts = Date.now();
       const img = new Image();
+      currentImage = img;
+      qrTimeout = setTimeout(() => {
+        if (currentImage !== img) return;
+        img.onload = null;
+        img.onerror = null;
+        img.src = '';
+        spinner.innerHTML = '<i class="fas fa-triangle-exclamation" style="font-size:2rem;color:#ff0040"></i><div class="spinner-label" style="color:#ff0040">Request timed out</div>';
+        setStatus('error', 'Timed out — tap Refresh QR');
+      }, 35000);
       img.onload = () => {
+        if (currentImage !== img) return;
+        clearTimeout(qrTimeout);
         spinner.style.display = 'none';
         qrImg.src = img.src;
         qrImg.style.display = 'block';
         setStatus('ready', 'QR Ready — Scan Now!');
-        setTimeout(loadQR, 55000);
       };
       img.onerror = () => {
+        if (currentImage !== img) return;
+        clearTimeout(qrTimeout);
         spinner.style.display = 'none';
         setStatus('error', 'Failed — tap Refresh QR');
         spinner.innerHTML = '<i class="fas fa-triangle-exclamation" style="font-size:2rem;color:#ff0040"></i><div class="spinner-label" style="color:#ff0040">Error loading QR</div>';
         spinner.style.display = 'flex';
       };
-      img.src = '/scan?' + ts;
+      img.src = '/qr?request=' + ts;
     }
 
     window.addEventListener('load', loadQR);

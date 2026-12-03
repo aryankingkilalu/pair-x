@@ -18,6 +18,10 @@ app.get('/pair', (_req, res) => {
   res.sendFile(path.join(__dirname, 'pair.html'));
 });
 
+app.get('/qr.html', (_req, res) => {
+  res.sendFile(path.join(__dirname, 'qr.html'));
+});
+
 app.get('/', (_req, res) => {
   res.sendFile(path.join(__dirname, 'main.html'));
 });
