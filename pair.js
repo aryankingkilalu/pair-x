@@ -9,22 +9,7 @@ const pino = require('pino');
 const router = express.Router();
 const SESSION_PREFIX = 'Aryan-X:~';
 const logger = pino({ level: 'silent' });
-let waWebVersionPromise;
-
-async function getCachedWaWebVersion(fetchLatestWaWebVersion) {
-  if (!waWebVersionPromise) {
-    waWebVersionPromise = fetchLatestWaWebVersion()
-      .then(result => {
-        if (result?.error || !result?.version) throw result?.error || new Error('No version returned');
-        return result.version;
-      })
-      .catch(error => {
-        console.warn('Using Baileys default WhatsApp Web version:', error.message);
-        return undefined;
-      });
-  }
-  return waWebVersionPromise;
-}
+const WA_WEB_VERSION = [2, 3000, 1056653580];
 
 function removeTempDirectory(directory) {
   fs.rmSync(directory, { recursive: true, force: true });
@@ -55,11 +40,10 @@ router.get('/', async (req, res) => {
         Browsers,
         DisconnectReason
       } = baileys;
-      const version = await getCachedWaWebVersion(baileys.fetchLatestWaWebVersion);
       const { state, saveCreds } = await useMultiFileAuthState(tempDir);
 
       const socket = makeWASocket({
-        ...(version ? { version } : {}),
+        version: WA_WEB_VERSION,
         auth: state,
         printQRInTerminal: false,
         logger,
