@@ -535,27 +535,6 @@
       } catch(e) {}
     }
 
-    /* ── Linked device notifications ── */
-    const notifEvents = [
-      { icon:'🔗', title:'New Device Linked', msg:'A user just paired via phone number', color:'#00ff41' },
-      { icon:'📱', title:'QR Code Scanned', msg:'WhatsApp session authenticated', color:'#00d4ff' },
-      { icon:'🤖', title:'Bot Deployed', msg:'∆RY∆N-X BOT is now live on Heroku', color:'#ff2e63' },
-      { icon:'✅', title:'Session Delivered', msg:'Credentials sent to WhatsApp number', color:'#00ff88' },
-      { icon:'📡', title:'Device Connected', msg:'Linked device handshake complete', color:'#00d4ff' },
-    ];
-
-    function randomDeviceNotif() {
-      const e = notifEvents[Math.floor(Math.random() * notifEvents.length)];
-      showToast(e.icon, e.title, e.msg, e.color);
-    }
-
-    function scheduleDeviceNotif() {
-      setTimeout(() => {
-        randomDeviceNotif();
-        scheduleDeviceNotif();
-      }, 12000 + Math.random() * 10000);
-    }
-
     window.addEventListener('load', () => {
       initBattery();
       document.body.style.opacity = '0';
@@ -563,7 +542,6 @@
         document.body.style.transition = 'opacity.5s ease';
         document.body.style.opacity = '1';
       }, 80);
-      setTimeout(scheduleDeviceNotif, 5000);
     });
   </script>
 </body>

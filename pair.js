@@ -4,169 +4,119 @@ const { makeid } = require('./id');
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
-const router = express.Router();
 const pino = require('pino');
-const {
-    default: makeWASocket,
-    useMultiFileAuthState,
-    delay,
-    makeCacheableSignalKeyStore,
-    Browsers,
-    DisconnectReason
-} = require('@whiskeysockets/baileys');
 
-let cloneConfig = {};
-try {
-    cloneConfig = require('./clone');
-} catch (_err) {
-    cloneConfig = {};
+const router = express.Router();
+const SESSION_PREFIX = 'Aryan-X:~';
+const logger = pino({ level: 'silent' });
+let waWebVersionPromise;
+
+async function getCachedWaWebVersion(fetchLatestWaWebVersion) {
+  if (!waWebVersionPromise) {
+    waWebVersionPromise = fetchLatestWaWebVersion()
+      .then(result => {
+        if (result?.error || !result?.version) throw result?.error || new Error('No version returned');
+        return result.version;
+      })
+      .catch(error => {
+        console.warn('Using Baileys default WhatsApp Web version:', error.message);
+        return undefined;
+      });
+  }
+  return waWebVersionPromise;
 }
 
-const brandName = (cloneConfig.brand && cloneConfig.brand.name) || 'ARYAN MD';
-const botName = (cloneConfig.brand && cloneConfig.brand.botName) || 'ARYAN MD Bot';
-const ownerName = (cloneConfig.brand && cloneConfig.brand.owner) || 'Aryan';
-const developerName = (cloneConfig.brand && cloneConfig.brand.developer) || 'Aryan';
-const sessionPrefix =
-    cloneConfig.session && typeof cloneConfig.session.prefix === 'string'
-        ? cloneConfig.session.prefix
-        : 'Aryan-X:~';
-
-function formatText(template, extra = {}) {
-    const replacements = {
-        '{name}': brandName,
-        '{botName}': botName,
-        '{owner}': ownerName,
-        '{developer}': developerName,
-        '{year}': String(new Date().getFullYear()),
-        ...extra,
-    };
-
-    return Object.entries(replacements).reduce(
-        (acc, [key, value]) => acc.split(key).join(value),
-        template
-    );
-}
-
-function removeFile(filePath) {
-    if (!fs.existsSync(filePath)) return false;
-    fs.rmSync(filePath, { recursive: true, force: true });
-    return true;
+function removeTempDirectory(directory) {
+  fs.rmSync(directory, { recursive: true, force: true });
 }
 
 router.get('/', async (req, res) => {
-    const id = makeid();
-    let num = req.query.number;
+  const number = typeof req.query.number === 'string'
+    ? req.query.number.replace(/\D/g, '')
+    : '';
 
-    if (!num || typeof num !== 'string') {
-        return res.status(400).send({ error: 'Please provide a valid WhatsApp number (?number=2557XXXXXXXX)' });
-    }
+  if (number.length < 7 || number.length > 15) {
+    return res.status(400).json({
+      error: 'Enter a WhatsApp number with country code, using 7 to 15 digits.'
+    });
+  }
 
-    num = num.replace(/[^0-9]/g, '');
-    if (num.length < 7) {
-        return res.status(400).send({ error: 'Invalid phone number format. Include country code without +.' });
-    }
+  const tempDir = path.join(__dirname, 'temp', makeid());
+  let pairingCodeSent = false;
+  let sessionDelivered = false;
 
-    const tempDir = path.join(__dirname, 'temp', id);
-    let pairingSent = false;
+  async function startPairing() {
+    try {
+      const baileys = await import('@whiskeysockets/baileys');
+      const {
+        default: makeWASocket,
+        useMultiFileAuthState,
+        delay,
+        Browsers,
+        DisconnectReason
+      } = baileys;
+      const version = await getCachedWaWebVersion(baileys.fetchLatestWaWebVersion);
+      const { state, saveCreds } = await useMultiFileAuthState(tempDir);
 
-    async function startAryanPair() {
-        const { state, saveCreds } = await useMultiFileAuthState(tempDir);
+      const socket = makeWASocket({
+        ...(version ? { version } : {}),
+        auth: state,
+        printQRInTerminal: false,
+        logger,
+        browser: Browsers.ubuntu('Chrome')
+      });
 
-        try {
-            const sock = makeWASocket({
-                auth: {
-                    creds: state.creds,
-                    keys: makeCacheableSignalKeyStore(
-                        state.keys,
-                        pino({ level: 'silent' })
-                    ),
-                },
-                printQRInTerminal: false,
-                logger: pino({ level: 'silent' }),
-                browser: Browsers.ubuntu('Chrome'),
+      socket.ev.on('creds.update', saveCreds);
+      socket.ev.on('connection.update', async ({ connection, lastDisconnect }) => {
+        if (connection === 'open' && !sessionDelivered) {
+          sessionDelivered = true;
+          try {
+            await delay(1500);
+            const credsPath = path.join(tempDir, 'creds.json');
+            const creds = await fs.promises.readFile(credsPath);
+            const sessionId = SESSION_PREFIX + Buffer.from(creds).toString('base64');
+            await socket.sendMessage(socket.user.id, { text: sessionId });
+            await socket.sendMessage(socket.user.id, {
+              text: 'Session generated. Keep it private; anyone with it may access your linked WhatsApp session.'
             });
-
-            if (!sock.authState.creds.registered) {
-                await delay(1500);
-                const customPairingCode = 'ARYANXMD';
-                const code = await sock.requestPairingCode(num, customPairingCode);
-
-                if (!res.headersSent && !pairingSent) {
-                    pairingSent = true;
-                    await res.send({ code });
-                }
-            }
-
-            sock.ev.on('creds.update', saveCreds);
-
-            sock.ev.on('connection.update', async (update) => {
-                const { connection, lastDisconnect } = update;
-
-                if (connection === 'open') {
-                    try {
-                        await delay(4000);
-                        const credsPath = path.join(tempDir, 'creds.json');
-                        if (!fs.existsSync(credsPath)) {
-                            throw new Error('creds.json not found');
-                        }
-
-                        const credsData = fs.readFileSync(credsPath);
-                        const b64data = Buffer.from(credsData).toString('base64');
-                        const finalSessionId = `${sessionPrefix}${b64data}`;
-
-                        const sessionMsg = await sock.sendMessage(sock.user.id, {
-                            text: finalSessionId,
-                        });
-
-                        const rawInfoMessage =
-                            cloneConfig.session && typeof cloneConfig.session.message === 'string' && cloneConfig.session.message.trim()
-                                ? cloneConfig.session.message
-                                : `*Session ID Generated*\n\n🟢 Paired successfully for *${brandName}*\n✅ Session active (Type: Base64)\n\n> Powered by {name}`;
-
-                        const infoText = formatText(rawInfoMessage);
-
-                        await sock.sendMessage(
-                            sock.user.id,
-                            { text: infoText },
-                            { quoted: sessionMsg }
-                        );
-
-                        await delay(500);
-                    } finally {
-                        try {
-                            sock.ws.close();
-                        } catch (_closeErr) {
-                            // Ignore socket close error after delivery
-                        }
-                        removeFile(tempDir);
-                    }
-                } else if (connection === 'close') {
-                    const statusCode =
-                        lastDisconnect &&
-                        lastDisconnect.error &&
-                        lastDisconnect.error.output
-                            ? lastDisconnect.error.output.statusCode
-                            : null;
-
-                    if (statusCode !== DisconnectReason.loggedOut && statusCode !== 401 && !pairingSent) {
-                        await delay(5000);
-                        await startAryanPair();
-                    } else if (statusCode === DisconnectReason.loggedOut || statusCode === 401) {
-                        removeFile(tempDir);
-                    }
-                }
-            });
-        } catch (err) {
-            console.error('ARYAN pairing error:', err.message);
-            removeFile(tempDir);
-            if (!res.headersSent) {
-                await res.status(503).send({ code: 'Service Currently Unavailable' });
-            }
+          } catch (error) {
+            console.error('Could not deliver the WhatsApp session:', error.message);
+          } finally {
+            try { socket.ws.close(); } catch {}
+            removeTempDirectory(tempDir);
+          }
+          return;
         }
-    }
 
-    return startAryanPair();
+        if (connection === 'close' && !sessionDelivered) {
+          const statusCode = lastDisconnect?.error?.output?.statusCode;
+          const loggedOut = statusCode === DisconnectReason.loggedOut || statusCode === 401;
+
+          if (!loggedOut && !pairingCodeSent) {
+            await delay(3000);
+            await startPairing();
+          } else {
+            removeTempDirectory(tempDir);
+          }
+        }
+      });
+
+      if (!state.creds.registered) {
+        await delay(1500);
+        const code = await socket.requestPairingCode(number, 'ARYANXMD');
+        pairingCodeSent = true;
+        if (!res.headersSent) res.json({ code });
+      }
+    } catch (error) {
+      console.error('Pairing failed:', error.message);
+      removeTempDirectory(tempDir);
+      if (!res.headersSent) {
+        res.status(503).json({ error: 'Could not start WhatsApp pairing. Please try again.' });
+      }
+    }
+  }
+
+  await startPairing();
 });
 
 module.exports = router;
-               

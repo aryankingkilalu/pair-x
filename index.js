@@ -1,34 +1,29 @@
+'use strict';
 
 const express = require('express');
+const path = require('path');
+
 const app = express();
-const bodyParser = require('body-parser');
+const port = Number(process.env.PORT) || 8000;
 
-const PORT = process.env.PORT || 8000;
-const __path = process.cwd();
+app.disable('x-powered-by');
+app.use('/qr', require('./qr'));
+app.use('/code', require('./pair'));
 
-require('events').EventEmitter.defaultMaxListeners = 500;
-
-// Middleware lazima ianze kwanza
-app.use(bodyParser.json());
-app.use(bodyParser.urlencoded({ extended: true }));
-
-// Routes
-const server = require('./qr');
-const code = require('./pair');
-
-app.use('/qr', server);
-app.use('/code', code);
-
-app.use('/pair', (req, res) => {
-    res.sendFile(__path + '/pair.html');
+app.get('/health', (_req, res) => {
+  res.json({ status: 'ok' });
 });
 
-app.use('/', (req, res) => {
-    res.sendFile(__path + '/main.html');
+app.get('/pair', (_req, res) => {
+  res.sendFile(path.join(__dirname, 'pair.html'));
 });
 
-app.listen(PORT, () => {
-    console.log(`ARYAN-MD Server running on port ${PORT}`);
+app.get('/', (_req, res) => {
+  res.sendFile(path.join(__dirname, 'main.html'));
+});
+
+app.listen(port, '0.0.0.0', () => {
+  console.log(`ARYAN Session Generator listening on port ${port}`);
 });
 
 module.exports = app;

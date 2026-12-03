@@ -1,7 +1,7 @@
 {
   "name": "aryan-md-session",
-  "version": "1.0.0",
-  "description": "ARYAN MD WhatsApp Session Generator",
+  "version": "1.1.0",
+  "description": "Simple WhatsApp session generator using Baileys",
   "main": "index.js",
   "engines": {
     "node": ">=20.0.0"
@@ -10,12 +10,9 @@
     "start": "node index.js"
   },
   "dependencies": {
-    "@whiskeysockets/baileys": "^6.7.8",
-    "awesome-phonenumber": "^6.2.0",
-    "body-parser": "^1.20.3",
-    "express": "^4.21.1",
-    "phone": "^3.1.30",
-    "pino": "^9.5.0",
-    "qrcode": "^1.5.4"
+    "@whiskeysockets/baileys": "7.0.0",
+    "express": "4.21.2",
+    "pino": "9.5.0",
+    "qrcode": "1.5.4"
   }
 }

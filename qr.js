@@ -1,3 +1,4 @@
+'use strict';
 
 const { makeid } = require('./id');
 const QRCode = require('qrcode');
@@ -6,182 +7,125 @@ const path = require('path');
 const fs = require('fs');
 const pino = require('pino');
 
-let router = express.Router();
+const router = express.Router();
+const SESSION_PREFIX = 'Aryan-X:~';
+const logger = pino({ level: 'silent' });
+let waWebVersionPromise;
 
-function removeFile(FilePath) {
-    if (!fs.existsSync(FilePath)) return false;
-
-    fs.rmSync(FilePath, {
-        recursive: true,
-        force: true
-    });
+async function getCachedWaWebVersion(fetchLatestWaWebVersion) {
+  if (!waWebVersionPromise) {
+    waWebVersionPromise = fetchLatestWaWebVersion()
+      .then(result => {
+        if (result?.error || !result?.version) throw result?.error || new Error('No version returned');
+        return result.version;
+      })
+      .catch(error => {
+        console.warn('Using Baileys default WhatsApp Web version:', error.message);
+        return undefined;
+      });
+  }
+  return waWebVersionPromise;
 }
 
-router.get('/', async (req, res) => {
-    const id = makeid();
-    const tempDir = path.join(__dirname, 'temp', id);
-    let reconnecting = false;
-    let completed = false;
+function removeTempDirectory(directory) {
+  fs.rmSync(directory, { recursive: true, force: true });
+}
 
-    async function ARYAN_QR_CODE() {
-        let AryanSocket;
+router.get('/', async (_req, res) => {
+  const tempDir = path.join(__dirname, 'temp', makeid());
+  let completed = false;
+  let reconnecting = false;
 
+  async function startQrLogin() {
+    let socket;
+    try {
+      const baileys = await import('@whiskeysockets/baileys');
+      const {
+        default: makeWASocket,
+        useMultiFileAuthState,
+        Browsers,
+        delay,
+        DisconnectReason
+      } = baileys;
+      const version = await getCachedWaWebVersion(baileys.fetchLatestWaWebVersion);
+      const { state, saveCreds } = await useMultiFileAuthState(tempDir);
+
+      socket = makeWASocket({
+        ...(version ? { version } : {}),
+        auth: state,
+        printQRInTerminal: false,
+        logger,
+        browser: Browsers.macOS('Desktop')
+      });
+
+      socket.ev.on('creds.update', saveCreds);
+      socket.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
         try {
-            const {
-                default: Aryan,
-                useMultiFileAuthState,
-                Browsers,
-                delay
-            } = await import('@whiskeysockets/baileys');
-
-            const {
-                state,
-                saveCreds
-            } = await useMultiFileAuthState(tempDir);
-
-            AryanSocket = Aryan({
-                auth: state,
-                printQRInTerminal: false,
-                logger: pino({ level: 'silent' }),
-                browser: Browsers.macOS('Desktop')
-            });
-
-            AryanSocket.ev.on('creds.update', saveCreds);
-
-            AryanSocket.ev.on('connection.update', async (s) => {
-                try {
-                    const {
-                        connection,
-                        lastDisconnect,
-                        qr
-                    } = s;
-
-                    if (qr && !res.headersSent && !completed) {
-                        const qrImage = await QRCode.toBuffer(qr);
-
-                        if (!res.headersSent) {
-                            res.type('png')
-                                .set('Cache-Control', 'no-store, private')
-                                .send(qrImage);
-                        }
-                    }
-
-                    if (connection === 'open' && !completed) {
-                        completed = true;
-
-                        console.log('ARYAN WhatsApp connected successfully');
-
-                        await delay(3000);
-
-                        // Ensure credentials are saved
-                        await saveCreds();
-
-                        const credsPath = path.join(tempDir, 'creds.json');
-
-                        if (!fs.existsSync(credsPath)) {
-                            throw new Error('creds.json not found');
-                        }
-
-                        const data = await fs.promises.readFile(credsPath);
-                        const b64data = Buffer.from(data).toString('base64');
-
-                        // Session contains sensitive WhatsApp credentials.
-                        const session = await AryanSocket.sendMessage(
-                            AryanSocket.user.id,
-                            { text: 'Aryan-X:-' + b64data }
-                        );
-
-                        const ARYAN_SESSION_TEXT = `
-╔════════════════════◇
-║『 ARYAN SESSION CONNECTED』
-╚════════════════════╝
-
-╔════════════════════◇
-║『 ARYAN-MD SESSION』
-║ - Your WhatsApp session has been generated.
-║ - Keep your session private.
-╚════════════════════╝
-
-𒂀 Enjoy ARYAN-MD
-
-Don't Forget To Give Star ⭐ To My Repo
-______________________________`;
-
-                        await AryanSocket.sendMessage(
-                            AryanSocket.user.id,
-                            { text: ARYAN_SESSION_TEXT },
-                            { quoted: session }
-                        );
-
-                        console.log('ARYAN session delivery completed');
-
-                        await delay(1000);
-
-                        await AryanSocket.ws.close();
-
-                        await removeFile(tempDir);
-
-                    } else if (
-                        connection === 'close' &&
-                        !completed &&
-                        !reconnecting
-                    ) {
-                        const statusCode =
-                            lastDisconnect?.error?.output?.statusCode;
-
-                        console.log('ARYAN connection closed:', statusCode);
-
-                        // Do not retry logged-out sessions.
-                        if (statusCode === 401) {
-                            console.log('WhatsApp logged out. Scan a new QR.');
-                            await removeFile(tempDir);
-                            return;
-                        }
-
-                        reconnecting = true;
-                        await delay(5000);
-
-                        // Avoid reconnecting after the HTTP request has ended.
-                        if (!res.destroyed) {
-                            await ARYAN_QR_CODE();
-                        }
-                    }
-
-                } catch (err) {
-                    completed = true;
-                    console.error('ARYAN connection update error:', err);
-
-                    try {
-                        await AryanSocket?.ws?.close();
-                    } catch (closeError) {
-                        console.error(closeError);
-                    }
-
-                    await removeFile(tempDir);
-
-                    if (!res.headersSent) {
-                        res.status(503).json({
-                            code: 'Session generation failed'
-                        });
-                    }
-                }
-            });
-
-        } catch (err) {
-            console.error('ARYAN QR generation error:', err);
-
-            await removeFile(tempDir);
-
+          if (qr && !res.headersSent && !completed) {
+            const image = await QRCode.toBuffer(qr);
             if (!res.headersSent) {
-                res.status(503).json({
-                    code: 'Service is Currently Unavailable'
-                });
+              res.type('png').set('Cache-Control', 'no-store, private').send(image);
             }
-        }
-    }
+          }
 
-    return await ARYAN_QR_CODE();
+          if (connection === 'open' && !completed) {
+            completed = true;
+            await delay(1500);
+            await saveCreds();
+
+            const credsPath = path.join(tempDir, 'creds.json');
+            const creds = await fs.promises.readFile(credsPath);
+            const sessionId = SESSION_PREFIX + Buffer.from(creds).toString('base64');
+
+            const sessionMessage = await socket.sendMessage(socket.user.id, {
+              text: sessionId
+            });
+            await socket.sendMessage(socket.user.id, {
+              text: 'Session generated. Keep it private; anyone with it may access your linked WhatsApp session.'
+            }, { quoted: sessionMessage });
+
+            await delay(500);
+            try { socket.ws.close(); } catch {}
+            removeTempDirectory(tempDir);
+            return;
+          }
+
+          if (connection === 'close' && !completed && !reconnecting) {
+            const statusCode = lastDisconnect?.error?.output?.statusCode;
+            if (statusCode === DisconnectReason.loggedOut || statusCode === 401) {
+              removeTempDirectory(tempDir);
+              return;
+            }
+
+            reconnecting = true;
+            await delay(3000);
+            if (!res.destroyed) {
+              reconnecting = false;
+              await startQrLogin();
+            } else {
+              removeTempDirectory(tempDir);
+            }
+          }
+        } catch (error) {
+          completed = true;
+          console.error('QR session failed:', error.message);
+          try { socket?.ws?.close(); } catch {}
+          removeTempDirectory(tempDir);
+          if (!res.headersSent) {
+            res.status(503).json({ error: 'Could not complete WhatsApp QR pairing.' });
+          }
+        }
+      });
+    } catch (error) {
+      console.error('QR pairing could not start:', error.message);
+      removeTempDirectory(tempDir);
+      if (!res.headersSent) {
+        res.status(503).json({ error: 'Could not start WhatsApp QR pairing. Please try again.' });
+      }
+    }
+  }
+
+  await startQrLogin();
 });
 
 module.exports = router;
-                        
