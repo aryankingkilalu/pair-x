@@ -87,7 +87,7 @@ router.get('/', async (req, res) => {
 
       if (!state.creds.registered) {
         await delay(1500);
-        const code = await socket.requestPairingCode(number, 'ARYANXMD');
+        const code = await socket.requestPairingCode(number);
         pairingCodeSent = true;
         if (!res.headersSent) res.json({ code });
       }
