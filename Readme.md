@@ -7,6 +7,11 @@ A small Node.js web app that pairs a WhatsApp linked device by pairing code or Q
 - Node.js 20 or newer
 - An active WhatsApp account
 
+## Deploy
+
+[![Deploy to Heroku](https://www.herokucdn.com/deploy/button.svg)](https://www.heroku.com/deploy?template=https://github.com/aryankingkilalu/pair-x)
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/aryankingkilalu/pair-x)
+
 ## Run locally
 
 ```bash
